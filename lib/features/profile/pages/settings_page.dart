@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 
 import '../../../core/constants/app_colors.dart';
 import 'about_page.dart';
-import 'co_threshold_page.dart';
 import 'device_page.dart';
 import 'notification_settings_page.dart';
 import 'wifi_settings_page.dart';
@@ -11,7 +10,6 @@ const Color _track = Color(0xFFE6F0EA);
 
 // Contoh nilai. Ganti dengan status asli dari Firebase / pengaturan tersimpan.
 const bool _deviceConnected = true;
-const String _thresholdText = '25 ppm';
 
 class SettingsPage extends StatelessWidget {
   const SettingsPage({super.key});
@@ -104,14 +102,6 @@ class SettingsPage extends StatelessWidget {
                                 context,
                                 const NotificationSettingsPage(),
                               ),
-                            ),
-                            _SettingsRow(
-                              icon: Icons.speed_rounded,
-                              title: 'Batas kadar CO',
-                              subtitle: 'Peringatan muncul di atas batas ini',
-                              trailingText: _thresholdText,
-                              onTap: () =>
-                                  _open(context, const CoThresholdPage()),
                             ),
                           ],
                         ),
