@@ -88,6 +88,12 @@ class _DashboardPageState extends State<DashboardPage>
   // LED mengikuti kondisi CO (Aman / Waspada / Bahaya).
   bool get ledActive => hasData && coLevel >= _warnLevel;
 
+  // Tiga LED fisik: hanya satu yang menyala sesuai kondisi CO.
+  bool get _ledGreen => hasData && coLevel < _warnLevel;
+  bool get _ledYellow =>
+      hasData && coLevel >= _warnLevel && coLevel < _dangerLevel;
+  bool get _ledRed => hasData && coLevel >= _dangerLevel;
+
   bool get _isDanger => hasData && coLevel >= _dangerLevel;
 
   void _fetchData() {
@@ -298,6 +304,247 @@ class _DashboardPageState extends State<DashboardPage>
     });
   }
 
+  // ───────────────────────── Detail perangkat (bottom sheet) ─────────────────────────
+
+  Future<void> _showSheet({
+    required String title,
+    required String subtitle,
+    required List<Widget> children,
+  }) {
+    return showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) => SafeArea(
+        top: false,
+        child: Container(
+          margin: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+          padding: const EdgeInsets.fromLTRB(20, 12, 20, 20),
+          decoration: BoxDecoration(
+            color: AppColors.surface,
+            borderRadius: BorderRadius.circular(26),
+            border: Border.all(color: AppColors.border),
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Center(
+                child: Container(
+                  width: 38,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: AppColors.border,
+                    borderRadius: BorderRadius.circular(4),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 16),
+              Text(
+                title,
+                style: const TextStyle(
+                  color: AppColors.textPrimary,
+                  fontSize: 17,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+              const SizedBox(height: 2),
+              Text(
+                subtitle,
+                style: const TextStyle(
+                  color: AppColors.textSecondary,
+                  fontSize: 12.5,
+                ),
+              ),
+              const SizedBox(height: 16),
+              ...children,
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _infoRow(String label, String value, {Color? color}) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 7),
+      child: Row(
+        children: [
+          Text(
+            label,
+            style: const TextStyle(
+              color: AppColors.textSecondary,
+              fontSize: 13.5,
+            ),
+          ),
+          const Spacer(),
+          Text(
+            value,
+            style: TextStyle(
+              color: color ?? AppColors.textPrimary,
+              fontSize: 13.5,
+              fontWeight: FontWeight.w800,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _ledRow({
+    required Color color,
+    required String name,
+    required String range,
+    required bool active,
+  }) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 8),
+      child: Row(
+        children: [
+          AnimatedContainer(
+            duration: const Duration(milliseconds: 300),
+            width: 36,
+            height: 36,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: active ? color : color.withValues(alpha: 0.18),
+              boxShadow: active
+                  ? [
+                      BoxShadow(
+                        color: color.withValues(alpha: 0.55),
+                        blurRadius: 14,
+                        spreadRadius: 1,
+                      ),
+                    ]
+                  : null,
+            ),
+          ),
+          const SizedBox(width: 14),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  name,
+                  style: const TextStyle(
+                    color: AppColors.textPrimary,
+                    fontSize: 14.5,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  range,
+                  style: const TextStyle(
+                    color: AppColors.textSecondary,
+                    fontSize: 12,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          _pill(active ? 'Menyala' : 'Mati', active ? color : _noData),
+        ],
+      ),
+    );
+  }
+
+  void _showLedSheet() {
+    _showSheet(
+      title: 'Status LED',
+      subtitle: hasData
+          ? 'Satu LED menyala sesuai kadar CO saat ini'
+          : 'Data tidak tersedia, semua LED dianggap mati',
+      children: [
+        _ledRow(
+          color: AppColors.safe,
+          name: 'LED Hijau — Aman',
+          range: 'Kadar CO < ${_warnLevel.round()} ppm',
+          active: _ledGreen,
+        ),
+        _ledRow(
+          color: AppColors.warning,
+          name: 'LED Kuning — Waspada',
+          range: 'Kadar CO ${_warnLevel.round()}–${_dangerLevel.round()} ppm',
+          active: _ledYellow,
+        ),
+        _ledRow(
+          color: AppColors.danger,
+          name: 'LED Merah — Bahaya',
+          range: 'Kadar CO > ${_dangerLevel.round()} ppm',
+          active: _ledRed,
+        ),
+      ],
+    );
+  }
+
+  void _showConnectionSheet() {
+    _showSheet(
+      title: 'Koneksi ESP32',
+      subtitle: 'Status koneksi dan sensor perangkat',
+      children: [
+        _infoRow(
+          'Koneksi',
+          espConnected ? 'Online' : 'Offline',
+          color: espConnected ? AppColors.online : AppColors.offline,
+        ),
+        _infoRow(
+          'Sensor CO',
+          !espConnected
+              ? 'Tidak diketahui'
+              : sensorError
+                  ? 'Error'
+                  : 'Normal',
+          color: !espConnected
+              ? _noData
+              : sensorError
+                  ? AppColors.danger
+                  : AppColors.safe,
+        ),
+        if (!espConnected)
+          const Padding(
+            padding: EdgeInsets.only(top: 8),
+            child: Text(
+              'ESP32 terputus. Periksa daya dan koneksi Wi-Fi perangkat.',
+              style: TextStyle(
+                color: AppColors.textSecondary,
+                fontSize: 12.5,
+                height: 1.4,
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+
+  void _showBatterySheet() {
+    final low = batteryVolt < _lowBattery;
+    _showSheet(
+      title: 'Baterai',
+      subtitle: 'Tegangan baterai perangkat',
+      children: [
+        _infoRow('Tegangan', '${batteryVolt.toStringAsFixed(1)} V'),
+        _infoRow(
+          'Kondisi',
+          low ? 'Rendah' : 'Normal',
+          color: low ? _orange : AppColors.safe,
+        ),
+        _infoRow('Batas rendah', '${_lowBattery.toStringAsFixed(1)} V'),
+        if (low)
+          const Padding(
+            padding: EdgeInsets.only(top: 8),
+            child: Text(
+              'Tegangan baterai rendah. Segera isi daya atau ganti baterai.',
+              style: TextStyle(
+                color: AppColors.textSecondary,
+                fontSize: 12.5,
+                height: 1.4,
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+
   _Condition get condition {
     if (!hasData) {
       return _Condition(
@@ -436,7 +683,7 @@ class _DashboardPageState extends State<DashboardPage>
 
   // ───────────────────────── Header ─────────────────────────
 
-    Widget _buildHeader() {
+  Widget _buildHeader() {
     return Padding(
       padding: const EdgeInsets.fromLTRB(20, 14, 12, 22),
       child: Row(
@@ -804,9 +1051,7 @@ class _DashboardPageState extends State<DashboardPage>
         title: 'Koneksi ESP32',
         value: espConnected ? 'Online' : 'Offline',
         valueColor: espConnected ? AppColors.online : AppColors.offline,
-        onTap: () {
-          // TODO: buka detail koneksi ESP32.
-        },
+        onTap: _showConnectionSheet,
       ),
       _DeviceTile(
         icon: lowBattery
@@ -816,9 +1061,7 @@ class _DashboardPageState extends State<DashboardPage>
         title: 'Baterai',
         value: '${batteryVolt.toStringAsFixed(1)} V',
         valueColor: lowBattery ? _orange : null,
-        onTap: () {
-          // TODO: buka detail baterai.
-        },
+        onTap: _showBatterySheet,
       ),
       _DeviceTile(
         icon: Icons.lightbulb_outline_rounded,
@@ -826,9 +1069,7 @@ class _DashboardPageState extends State<DashboardPage>
         title: 'Status LED',
         value: ledLabel,
         valueColor: ledColor,
-        onTap: () {
-          // TODO: buka riwayat status LED.
-        },
+        onTap: _showLedSheet,
       ),
       _DeviceTile(
         icon: Icons.volume_up_rounded,

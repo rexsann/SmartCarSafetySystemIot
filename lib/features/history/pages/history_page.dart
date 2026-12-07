@@ -10,6 +10,16 @@ const double _dangerLimit = 50;
 
 const Color _track = Color(0xFFE6F0EA);
 
+const _dayNames = [
+  'Senin',
+  'Selasa',
+  'Rabu',
+  'Kamis',
+  'Jumat',
+  'Sabtu',
+  'Minggu',
+];
+
 // ───────────────────────── Status ─────────────────────────
 
 class _Status {
@@ -65,12 +75,19 @@ class _RangeData {
   final List<String> labels; // label pendek untuk sumbu X
   final List<String> details; // label lengkap untuk detail & daftar
   final List<double> values;
+
+  /// 0 = baris tidak bisa dibuka
+  /// 1 = baris dibuka -> rincian per jam (7 Hari)
+  /// 2 = baris dibuka -> rincian per hari, lalu per jam (30 Hari)
+  final int depth;
+
   const _RangeData({
     required this.name,
     required this.period,
     required this.labels,
     required this.details,
     required this.values,
+    this.depth = 0,
   });
 }
 
@@ -98,6 +115,7 @@ const _ranges = <_RangeData>[
     labels: ['Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab', 'Min'],
     details: ['Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu', 'Minggu'],
     values: [14, 18, 16, 25, 20, 12, 17],
+    depth: 1,
   ),
   _RangeData(
     name: '30 Hari',
@@ -111,8 +129,25 @@ const _ranges = <_RangeData>[
       'Minggu ke-5',
     ],
     values: [15, 19, 17, 23, 16],
+    depth: 2,
   ),
 ];
+
+// Data contoh rincian (per jam / per hari), dibuat acak tapi tetap (deterministik).
+// Ganti dengan data asli dari sensor.
+List<double> _gen(double base, int seed, int count, double spread) {
+  return [
+    for (var i = 0; i < count; i++)
+      (base +
+              math.sin((i + seed) * 0.9) * spread +
+              (((i * 7 + seed * 13) % 5) - 2) * spread * 0.25)
+          .round()
+          .clamp(3, 80)
+          .toDouble(),
+  ];
+}
+
+String _hourLabel(int h) => 'Pukul ${h.toString().padLeft(2, '0')}:00';
 
 BoxDecoration _cardDecoration({double radius = 22, Color? glow}) {
   return BoxDecoration(
@@ -189,7 +224,6 @@ class _HistoryPageState extends State<HistoryPage>
     final minV = values.reduce(math.min);
     final maxI = values.indexOf(maxV);
     final minI = values.indexOf(minV);
-    final status = _statusOf(avg);
     final sel = _selected ?? n - 1;
 
     return Scaffold(
@@ -249,15 +283,6 @@ class _HistoryPageState extends State<HistoryPage>
                           _stagger(0.14, const _SampleBanner()),
                           const SizedBox(height: 14),
                           _stagger(
-                            0.20,
-                            _SummaryCard(
-                              status: status,
-                              average: avg,
-                              period: data.period,
-                            ),
-                          ),
-                          const SizedBox(height: 14),
-                          _stagger(
                             0.28,
                             _ChartCard(
                               data: data,
@@ -306,19 +331,20 @@ class _HistoryPageState extends State<HistoryPage>
                             ),
                           ),
                           const SizedBox(height: 22),
-                          _stagger(0.42, _buildSectionTitle('Arti status')),
-                          const SizedBox(height: 10),
-                          _stagger(0.46, const _StatusGuide()),
-                          const SizedBox(height: 22),
                           _stagger(
-                              0.50, _buildSectionTitle('Riwayat pembacaan')),
+                              0.42, _buildSectionTitle('Riwayat pembacaan')),
                           const SizedBox(height: 4),
-                          const Padding(
-                            padding: EdgeInsets.only(left: 11, bottom: 10),
+                          Padding(
+                            padding:
+                                const EdgeInsets.only(left: 11, bottom: 10),
                             child: Text(
-                              'Terbaru di atas. Bar menunjukkan seberapa dekat '
-                              'dengan batas bahaya (50 ppm).',
-                              style: TextStyle(
+                              data.depth > 0
+                                  ? 'Terbaru di atas. Ketuk baris untuk melihat '
+                                      'rincian per jam. Bar menunjukkan seberapa '
+                                      'dekat dengan batas bahaya (50 ppm).'
+                                  : 'Terbaru di atas. Bar menunjukkan seberapa '
+                                      'dekat dengan batas bahaya (50 ppm).',
+                              style: const TextStyle(
                                 color: AppColors.textSecondary,
                                 fontSize: 12.5,
                                 height: 1.35,
@@ -326,13 +352,17 @@ class _HistoryPageState extends State<HistoryPage>
                             ),
                           ),
                           _stagger(
-                            0.54,
+                            0.46,
                             _ReadingList(
                               data: data,
                               selected: sel,
                               onSelect: (i) => setState(() => _selected = i),
                             ),
                           ),
+                          const SizedBox(height: 22),
+                          _stagger(0.50, _buildSectionTitle('Arti status')),
+                          const SizedBox(height: 10),
+                          _stagger(0.54, const _StatusGuide()),
                         ],
                       ),
                     ),
@@ -519,137 +549,6 @@ class _SampleBanner extends StatelessWidget {
             ),
           ),
         ],
-      ),
-    );
-  }
-}
-
-// ───────────────────────── Ringkasan kondisi ─────────────────────────
-
-class _SummaryCard extends StatelessWidget {
-  const _SummaryCard({
-    required this.status,
-    required this.average,
-    required this.period,
-  });
-
-  final _Status status;
-  final double average;
-  final String period;
-
-  @override
-  Widget build(BuildContext context) {
-    return Semantics(
-      container: true,
-      excludeSemantics: true,
-      label: 'Rata-rata ${average.toStringAsFixed(1)} ppm. '
-          '${status.headline}. ${status.advice}',
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 400),
-        padding: const EdgeInsets.all(18),
-        decoration: BoxDecoration(
-          color: status.color.withValues(alpha: 0.08),
-          borderRadius: BorderRadius.circular(24),
-          border: Border.all(color: status.color.withValues(alpha: 0.3)),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Container(
-                  width: 52,
-                  height: 52,
-                  decoration: BoxDecoration(
-                    color: status.color.withValues(alpha: 0.16),
-                    shape: BoxShape.circle,
-                  ),
-                  child: Icon(status.icon, color: status.color, size: 28),
-                ),
-                const SizedBox(width: 14),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        'Rata-rata • $period',
-                        style: const TextStyle(
-                          color: AppColors.textSecondary,
-                          fontSize: 12.5,
-                        ),
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        status.headline,
-                        style: const TextStyle(
-                          color: AppColors.textPrimary,
-                          fontSize: 18,
-                          fontWeight: FontWeight.w800,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 14),
-            Row(
-              children: [
-                Text.rich(
-                  TextSpan(
-                    children: [
-                      TextSpan(
-                        text: average.toStringAsFixed(1),
-                        style: const TextStyle(
-                          color: AppColors.textPrimary,
-                          fontSize: 40,
-                          height: 1.0,
-                          fontWeight: FontWeight.w800,
-                          letterSpacing: -1,
-                        ),
-                      ),
-                      const TextSpan(
-                        text: '  ppm',
-                        style: TextStyle(
-                          color: AppColors.textSecondary,
-                          fontSize: 15,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                const Spacer(),
-                _Pill(status: status),
-              ],
-            ),
-            const SizedBox(height: 14),
-            Container(
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: Colors.white.withValues(alpha: 0.7),
-                borderRadius: BorderRadius.circular(14),
-              ),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Icon(Icons.info_outline_rounded,
-                      color: status.color, size: 20),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Text(
-                      status.advice,
-                      style: const TextStyle(
-                        color: AppColors.textPrimary,
-                        fontSize: 13.5,
-                        height: 1.4,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ),
       ),
     );
   }
@@ -1231,7 +1130,7 @@ class _StatusGuide extends StatelessWidget {
 
 // ───────────────────────── Daftar pembacaan ─────────────────────────
 
-class _ReadingList extends StatelessWidget {
+class _ReadingList extends StatefulWidget {
   const _ReadingList({
     required this.data,
     required this.selected,
@@ -1243,8 +1142,79 @@ class _ReadingList extends StatelessWidget {
   final ValueChanged<int> onSelect;
 
   @override
+  State<_ReadingList> createState() => _ReadingListState();
+}
+
+class _ReadingListState extends State<_ReadingList> {
+  // Kunci baris yang sedang terbuka: '2' (baris utama) atau '2-6' (hari di dalam minggu).
+  final Set<String> _open = {};
+
+  @override
+  void didUpdateWidget(covariant _ReadingList old) {
+    super.didUpdateWidget(old);
+    if (old.data != widget.data) _open.clear();
+  }
+
+  void _toggle(String key) {
+    setState(() {
+      if (!_open.remove(key)) _open.add(key);
+    });
+  }
+
+  // Rincian per jam (terbaru di atas)
+  List<Widget> _hourRows(double base, int seed, int level) {
+    final hours = _gen(base, seed, 24, 6);
+    return [
+      for (var h = 23; h >= 0; h--) ...[
+        const Divider(height: 1, thickness: 1, color: _track),
+        _MiniRow(
+          label: _hourLabel(h),
+          value: hours[h],
+          indent: level * 16.0,
+        ),
+      ],
+    ];
+  }
+
+  Widget _subRows(int i) {
+    final data = widget.data;
+    final rows = <Widget>[];
+
+    if (data.depth == 1) {
+      // 7 Hari: langsung per jam
+      rows.addAll(_hourRows(data.values[i], i, 0));
+    } else {
+      // 30 Hari: per hari, tiap hari bisa dibuka lagi per jam
+      final days = _gen(data.values[i], i, 7, 5);
+      for (var d = 6; d >= 0; d--) {
+        final key = '$i-$d';
+        final open = _open.contains(key);
+        rows.add(const Divider(height: 1, thickness: 1, color: _track));
+        rows.add(
+          _MiniRow(
+            label: _dayNames[d],
+            value: days[d],
+            indent: 0,
+            expandable: true,
+            expanded: open,
+            onTap: () => _toggle(key),
+          ),
+        );
+        if (open) rows.addAll(_hourRows(days[d], i * 7 + d, 1));
+      }
+    }
+
+    return Container(
+      color: AppColors.primary.withValues(alpha: 0.04),
+      child: Column(children: rows),
+    );
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final data = widget.data;
     final n = data.values.length;
+    final expandable = data.depth > 0;
 
     return Container(
       decoration: _cardDecoration(),
@@ -1258,9 +1228,24 @@ class _ReadingList extends StatelessWidget {
                 label: data.details[n - 1 - k],
                 value: data.values[n - 1 - k],
                 isLatest: k == 0,
-                isSelected: (n - 1 - k) == selected,
-                onTap: () => onSelect(n - 1 - k),
+                isSelected: (n - 1 - k) == widget.selected,
+                expandable: expandable,
+                expanded: _open.contains('${n - 1 - k}'),
+                onTap: () {
+                  final i = n - 1 - k;
+                  widget.onSelect(i);
+                  if (expandable) _toggle('$i');
+                },
               ),
+              if (expandable)
+                AnimatedSize(
+                  duration: const Duration(milliseconds: 250),
+                  curve: Curves.easeOut,
+                  alignment: Alignment.topCenter,
+                  child: _open.contains('${n - 1 - k}')
+                      ? _subRows(n - 1 - k)
+                      : const SizedBox(width: double.infinity),
+                ),
             ],
           ],
         ),
@@ -1276,12 +1261,16 @@ class _ReadingRow extends StatelessWidget {
     required this.isLatest,
     required this.isSelected,
     required this.onTap,
+    this.expandable = false,
+    this.expanded = false,
   });
 
   final String label;
   final double value;
   final bool isLatest;
   final bool isSelected;
+  final bool expandable;
+  final bool expanded;
   final VoidCallback onTap;
 
   @override
@@ -1291,7 +1280,8 @@ class _ReadingRow extends StatelessWidget {
       button: true,
       selected: isSelected,
       excludeSemantics: true,
-      label: '$label, ${value.toStringAsFixed(0)} ppm, status ${s.label}',
+      label: '$label, ${value.toStringAsFixed(0)} ppm, status ${s.label}'
+          '${expandable ? (expanded ? ', rincian terbuka' : ', ketuk untuk melihat rincian') : ''}',
       child: Material(
         color: isSelected ? s.color.withValues(alpha: 0.08) : Colors.transparent,
         child: InkWell(
@@ -1355,6 +1345,114 @@ class _ReadingRow extends StatelessWidget {
                     fontWeight: FontWeight.w800,
                   ),
                 ),
+                if (expandable) ...[
+                  const SizedBox(width: 4),
+                  AnimatedRotation(
+                    turns: expanded ? 0.5 : 0,
+                    duration: const Duration(milliseconds: 250),
+                    child: const Icon(
+                      Icons.expand_more_rounded,
+                      color: AppColors.textSecondary,
+                      size: 22,
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+// Baris kecil untuk rincian (per hari / per jam)
+class _MiniRow extends StatelessWidget {
+  const _MiniRow({
+    required this.label,
+    required this.value,
+    this.indent = 0,
+    this.expandable = false,
+    this.expanded = false,
+    this.onTap,
+  });
+
+  final String label;
+  final double value;
+  final double indent;
+  final bool expandable;
+  final bool expanded;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final s = _statusOf(value);
+    return Semantics(
+      button: expandable,
+      excludeSemantics: true,
+      label: '$label, ${value.toStringAsFixed(0)} ppm, status ${s.label}'
+          '${expandable ? (expanded ? ', rincian terbuka' : ', ketuk untuk melihat per jam') : ''}',
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          onTap: expandable ? onTap : null,
+          child: Padding(
+            padding: EdgeInsets.fromLTRB(28 + indent, 9, 16, 9),
+            child: Row(
+              children: [
+                Container(
+                  width: 26,
+                  height: 26,
+                  decoration: BoxDecoration(
+                    color: s.color.withValues(alpha: 0.14),
+                    shape: BoxShape.circle,
+                  ),
+                  child: Icon(s.icon, color: s.color, size: 15),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    label,
+                    style: const TextStyle(
+                      color: AppColors.textPrimary,
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+                Text(
+                  s.label,
+                  style: TextStyle(
+                    color: s.color,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                const SizedBox(width: 12),
+                SizedBox(
+                  width: 56,
+                  child: Text(
+                    '${value.toStringAsFixed(0)} ppm',
+                    textAlign: TextAlign.right,
+                    style: const TextStyle(
+                      color: AppColors.textPrimary,
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                ),
+                if (expandable) ...[
+                  const SizedBox(width: 2),
+                  AnimatedRotation(
+                    turns: expanded ? 0.5 : 0,
+                    duration: const Duration(milliseconds: 250),
+                    child: const Icon(
+                      Icons.expand_more_rounded,
+                      color: AppColors.textSecondary,
+                      size: 20,
+                    ),
+                  ),
+                ],
               ],
             ),
           ),
