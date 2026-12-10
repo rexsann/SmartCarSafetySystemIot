@@ -18,7 +18,6 @@ class _DashboardPageState extends State<DashboardPage>
   // Data contoh — ganti dengan data dari ESP32 / Blynk.
   double coLevel = 12;
   bool espConnected = true;
-  bool buzzerEnabled = false;
 
   // State perangkat (Bab 4)
   bool sensorError = false;
@@ -26,8 +25,7 @@ class _DashboardPageState extends State<DashboardPage>
 
   // State UI
   bool _loading = true; // skeleton saat data pertama dimuat
-  bool _buzzerBusy = false; // loading toggle buzzer (maks 5 detik)
-  bool _dangerSeen = false; // modal/buzzer sudah dipicu pada episode bahaya ini
+  bool _dangerSeen = false; // modal sudah dipicu pada episode bahaya ini
   bool _modalOpen = false;
   Timer? _poll;
 
@@ -96,18 +94,22 @@ class _DashboardPageState extends State<DashboardPage>
 
   bool get _isDanger => hasData && coLevel >= _dangerLevel;
 
+  // Buzzer sepenuhnya otomatis: menyala saat Bahaya, mati saat kembali aman.
+  // Status ini hanya ditampilkan; buzzer fisik dikendalikan oleh ESP32.
+  bool get buzzerActive => _isDanger;
+
   void _fetchData() {
     // TODO: ambil data terbaru dari ESP32 / Blynk, isi coLevel,
     // batteryVolt, sensorError, espConnected, lalu panggil _evaluate().
     // Jika tidak ada data > 15 detik, set espConnected = false.
   }
 
-  // Buzzer menyala otomatis & modal muncul sekali saat masuk zona Bahaya.
+  // Modal & toast muncul sekali saat masuk zona Bahaya.
+  // Saat CO kembali aman, buzzer mati otomatis dan pengguna diberi tahu.
   void _evaluate() {
     if (_isDanger) {
       if (!_dangerSeen) {
         _dangerSeen = true;
-        buzzerEnabled = true;
         // TODO: kirim push notification "Kadar CO meningkat".
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (!mounted) return;
@@ -115,63 +117,18 @@ class _DashboardPageState extends State<DashboardPage>
           _showToast('Bahaya! Buzzer menyala otomatis', error: true);
         });
       }
-    } else if (hasData) {
+    } else if (hasData && _dangerSeen) {
       _dangerSeen = false; // CO kembali aman → siap memicu lagi
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        _showToast('Kadar CO kembali aman, buzzer mati otomatis');
+      });
     }
   }
 
   void _openNotifications() {
-    Navigator.of(context).push(
-      MaterialPageRoute(builder: (_) => const NotificationsPage()),
-    );
-  }
-
-  String? get _buzzerDisabledMessage {
-    if (!espConnected) return 'Perangkat offline, perintah tidak dapat dikirim';
-    if (!buzzerEnabled) return 'Buzzer hanya menyala otomatis saat bahaya';
-    if (_isDanger) {
-      return 'Kadar CO masih berbahaya, buzzer tidak dapat dimatikan';
-    }
-    return null;
-  }
-
-  Future<void> _onBuzzerToggle() async {
-    if (_buzzerBusy) return;
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Matikan buzzer?'),
-        content: const Text('Kadar CO sudah kembali aman.'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('Batal'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('Matikan'),
-          ),
-        ],
-      ),
-    );
-    if (ok != true || !mounted) return;
-
-    setState(() => _buzzerBusy = true);
-    try {
-      // TODO: kirim perintah matikan buzzer ke ESP32.
-      await Future<void>.delayed(const Duration(seconds: 1))
-          .timeout(const Duration(seconds: 5));
-      if (!mounted) return;
-      setState(() {
-        buzzerEnabled = false;
-        _buzzerBusy = false;
-      });
-      _showToast('Buzzer dimatikan');
-    } on TimeoutException {
-      if (!mounted) return;
-      setState(() => _buzzerBusy = false);
-      _showToast('Perangkat tidak merespons, buzzer tetap ON', error: true);
-    }
+    Navigator.of(context)
+        .push(MaterialPageRoute(builder: (_) => const NotificationsPage()));
   }
 
   Future<void> _showWarningModal() async {
@@ -182,21 +139,25 @@ class _DashboardPageState extends State<DashboardPage>
         '${now.hour.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')}';
 
     Widget row(String l, String v, {Color? color}) => Padding(
-          padding: const EdgeInsets.symmetric(vertical: 4),
-          child: Row(
-            children: [
-              Text(l,
-                  style: const TextStyle(color: Colors.white60, fontSize: 12.5)),
-              const Spacer(),
-              Text(v,
-                  style: TextStyle(
-                    color: color ?? Colors.white,
-                    fontSize: 12.5,
-                    fontWeight: FontWeight.w700,
-                  )),
-            ],
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: Row(
+        children: [
+          Text(
+            l,
+            style: const TextStyle(color: Colors.white60, fontSize: 12.5),
           ),
-        );
+          const Spacer(),
+          Text(
+            v,
+            style: TextStyle(
+              color: color ?? Colors.white,
+              fontSize: 12.5,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+        ],
+      ),
+    );
 
     final detail = await showDialog<bool>(
       context: context,
@@ -215,18 +176,26 @@ class _DashboardPageState extends State<DashboardPage>
                   shape: BoxShape.circle,
                   color: AppColors.danger.withValues(alpha: 0.18),
                 ),
-                child: const Icon(Icons.warning_rounded,
-                    color: AppColors.danger, size: 30),
+                child: const Icon(
+                  Icons.warning_rounded,
+                  color: AppColors.danger,
+                  size: 30,
+                ),
               ),
               const SizedBox(height: 12),
-              const Text('Peringatan!',
-                  style: TextStyle(
-                      color: Colors.white,
-                      fontSize: 20,
-                      fontWeight: FontWeight.w800)),
+              const Text(
+                'Peringatan!',
+                style: TextStyle(
+                  color: Colors.white,
+                  fontSize: 20,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
               const SizedBox(height: 4),
-              const Text('Kadar CO Terdeteksi Tinggi',
-                  style: TextStyle(color: Colors.white70, fontSize: 13)),
+              const Text(
+                'Kadar CO Terdeteksi Tinggi',
+                style: TextStyle(color: Colors.white70, fontSize: 13),
+              ),
               const SizedBox(height: 16),
               Container(
                 padding: const EdgeInsets.all(14),
@@ -238,19 +207,29 @@ class _DashboardPageState extends State<DashboardPage>
                   children: [
                     Row(
                       children: [
-                        const Text('Kadar CO',
-                            style: TextStyle(
-                                color: Colors.white60, fontSize: 12.5)),
+                        const Text(
+                          'Kadar CO',
+                          style: TextStyle(
+                            color: Colors.white60,
+                            fontSize: 12.5,
+                          ),
+                        ),
                         const Spacer(),
-                        Text('${coLevel.round()} ppm',
-                            style: const TextStyle(
-                                color: AppColors.danger,
-                                fontSize: 22,
-                                fontWeight: FontWeight.w800)),
+                        Text(
+                          '${coLevel.round()} ppm',
+                          style: const TextStyle(
+                            color: AppColors.danger,
+                            fontSize: 22,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
                       ],
                     ),
-                    row('Status Kabin', 'Kondisi tidak aman',
-                        color: AppColors.danger),
+                    row(
+                      'Status Kabin',
+                      'Kondisi tidak aman',
+                      color: AppColors.danger,
+                    ),
                     row('Waktu', time),
                   ],
                 ),
@@ -264,16 +243,21 @@ class _DashboardPageState extends State<DashboardPage>
                   style: FilledButton.styleFrom(
                     backgroundColor: AppColors.danger,
                     shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(14)),
+                      borderRadius: BorderRadius.circular(14),
+                    ),
                   ),
-                  child: const Text('Lihat Detail',
-                      style: TextStyle(fontWeight: FontWeight.w700)),
+                  child: const Text(
+                    'Lihat Detail',
+                    style: TextStyle(fontWeight: FontWeight.w700),
+                  ),
                 ),
               ),
               TextButton(
                 onPressed: () => Navigator.pop(ctx, false),
-                child: const Text('Tutup',
-                    style: TextStyle(color: Colors.white60)),
+                child: const Text(
+                  'Tutup',
+                  style: TextStyle(color: Colors.white60),
+                ),
               ),
             ],
           ),
@@ -313,9 +297,9 @@ class _DashboardPageState extends State<DashboardPage>
   }) {
     return showModalBottomSheet<void>(
       context: context,
+      isScrollControlled: true,
       backgroundColor: Colors.transparent,
       builder: (ctx) => SafeArea(
-        top: false,
         child: Container(
           margin: const EdgeInsets.fromLTRB(12, 0, 12, 12),
           padding: const EdgeInsets.fromLTRB(20, 12, 20, 20),
@@ -324,40 +308,42 @@ class _DashboardPageState extends State<DashboardPage>
             borderRadius: BorderRadius.circular(26),
             border: Border.all(color: AppColors.border),
           ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Center(
-                child: Container(
-                  width: 38,
-                  height: 4,
-                  decoration: BoxDecoration(
-                    color: AppColors.border,
-                    borderRadius: BorderRadius.circular(4),
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Center(
+                  child: Container(
+                    width: 38,
+                    height: 4,
+                    decoration: BoxDecoration(
+                      color: AppColors.border,
+                      borderRadius: BorderRadius.circular(4),
+                    ),
                   ),
                 ),
-              ),
-              const SizedBox(height: 16),
-              Text(
-                title,
-                style: const TextStyle(
-                  color: AppColors.textPrimary,
-                  fontSize: 17,
-                  fontWeight: FontWeight.w800,
+                const SizedBox(height: 16),
+                Text(
+                  title,
+                  style: const TextStyle(
+                    color: AppColors.textPrimary,
+                    fontSize: 17,
+                    fontWeight: FontWeight.w800,
+                  ),
                 ),
-              ),
-              const SizedBox(height: 2),
-              Text(
-                subtitle,
-                style: const TextStyle(
-                  color: AppColors.textSecondary,
-                  fontSize: 12.5,
+                const SizedBox(height: 2),
+                Text(
+                  subtitle,
+                  style: const TextStyle(
+                    color: AppColors.textSecondary,
+                    fontSize: 12.5,
+                  ),
                 ),
-              ),
-              const SizedBox(height: 16),
-              ...children,
-            ],
+                const SizedBox(height: 16),
+                ...children,
+              ],
+            ),
           ),
         ),
       ),
@@ -492,13 +478,13 @@ class _DashboardPageState extends State<DashboardPage>
           !espConnected
               ? 'Tidak diketahui'
               : sensorError
-                  ? 'Error'
-                  : 'Normal',
+              ? 'Error'
+              : 'Normal',
           color: !espConnected
               ? _noData
               : sensorError
-                  ? AppColors.danger
-                  : AppColors.safe,
+              ? AppColors.danger
+              : AppColors.safe,
         ),
         if (!espConnected)
           const Padding(
@@ -534,6 +520,56 @@ class _DashboardPageState extends State<DashboardPage>
             padding: EdgeInsets.only(top: 8),
             child: Text(
               'Tegangan baterai rendah. Segera isi daya atau ganti baterai.',
+              style: TextStyle(
+                color: AppColors.textSecondary,
+                fontSize: 12.5,
+                height: 1.4,
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+
+  void _showBuzzerSheet() {
+    final statusLabel = !hasData
+        ? 'Tidak diketahui'
+        : (buzzerActive ? 'ON' : 'OFF');
+    final statusColor = !hasData
+        ? _noData
+        : (buzzerActive ? AppColors.danger : AppColors.offline);
+
+    _showSheet(
+      title: 'Status Buzzer',
+      subtitle: hasData
+          ? 'Buzzer bekerja otomatis mengikuti kadar CO'
+          : 'Data tidak tersedia, status buzzer tidak diketahui',
+      children: [
+        _infoRow('Status', statusLabel, color: statusColor),
+        _infoRow(
+          'Kadar CO saat ini',
+          hasData ? '${coLevel.round()} ppm' : '--',
+        ),
+        _infoRow('Menyala otomatis saat', 'CO > ${_dangerLevel.round()} ppm'),
+        _infoRow('Mati otomatis saat', 'CO kembali aman'),
+        const Padding(
+          padding: EdgeInsets.only(top: 8),
+          child: Text(
+            'Buzzer dikendalikan langsung oleh ESP32 dan tetap berfungsi '
+            'walaupun koneksi Wi-Fi terputus.',
+            style: TextStyle(
+              color: AppColors.textSecondary,
+              fontSize: 12.5,
+              height: 1.4,
+            ),
+          ),
+        ),
+        if (!espConnected)
+          const Padding(
+            padding: EdgeInsets.only(top: 8),
+            child: Text(
+              'ESP32 sedang offline. Status yang ditampilkan mungkin tidak '
+              'terbaru.',
               style: TextStyle(
                 color: AppColors.textSecondary,
                 fontSize: 12.5,
@@ -645,8 +681,9 @@ class _DashboardPageState extends State<DashboardPage>
                 _stagger(0.0, _buildHeader()),
                 Expanded(
                   child: ClipRRect(
-                    borderRadius:
-                        const BorderRadius.vertical(top: Radius.circular(30)),
+                    borderRadius: const BorderRadius.vertical(
+                      top: Radius.circular(30),
+                    ),
                     child: Container(
                       width: double.infinity,
                       color: AppColors.background,
@@ -661,7 +698,9 @@ class _DashboardPageState extends State<DashboardPage>
                           ),
                           const SizedBox(height: 14),
                           _stagger(
-                              0.30, _buildSectionTitle('Status Perangkat')),
+                            0.30,
+                            _buildSectionTitle('Status Perangkat'),
+                          ),
                           const SizedBox(height: 10),
                           _buildDeviceGrid(),
                           if (_showSimulator) ...[
@@ -766,7 +805,9 @@ class _DashboardPageState extends State<DashboardPage>
                           color: AppColors.danger,
                           shape: BoxShape.circle,
                           border: Border.all(
-                              color: AppColors.darkMid, width: 1.2),
+                            color: AppColors.darkMid,
+                            width: 1.2,
+                          ),
                         ),
                       ),
                     ),
@@ -873,7 +914,7 @@ class _DashboardPageState extends State<DashboardPage>
                             color: c.color,
                             pulse: c.isDanger
                                 ? 0.5 +
-                                    0.5 * math.sin(_pulse.value * 2 * math.pi)
+                                      0.5 * math.sin(_pulse.value * 2 * math.pi)
                                 : 0,
                           ),
                         ),
@@ -931,15 +972,17 @@ class _DashboardPageState extends State<DashboardPage>
             mainAxisAlignment: MainAxisAlignment.spaceEvenly,
             children: [
               _LegendItem(
-                  color: AppColors.safe,
-                  label: 'Normal  < ${_warnLevel.round()}'),
+                color: AppColors.safe,
+                label: 'Normal  < ${_warnLevel.round()}',
+              ),
               _LegendItem(
-                  color: AppColors.warning,
-                  label:
-                      'Waspada  ${_warnLevel.round()}-${_dangerLevel.round()}'),
+                color: AppColors.warning,
+                label: 'Waspada  ${_warnLevel.round()}-${_dangerLevel.round()}',
+              ),
               _LegendItem(
-                  color: AppColors.danger,
-                  label: 'Bahaya  > ${_dangerLevel.round()}'),
+                color: AppColors.danger,
+                label: 'Bahaya  > ${_dangerLevel.round()}',
+              ),
             ],
           ),
         ],
@@ -1029,20 +1072,17 @@ class _DashboardPageState extends State<DashboardPage>
     final ledLabel = !hasData
         ? 'Tidak diketahui'
         : coLevel >= _dangerLevel
-            ? 'Bahaya'
-            : coLevel >= _warnLevel
-                ? 'Waspada'
-                : 'Aman';
+        ? 'Bahaya'
+        : coLevel >= _warnLevel
+        ? 'Waspada'
+        : 'Aman';
     final ledColor = !hasData
         ? _noData
         : coLevel >= _dangerLevel
-            ? AppColors.danger
-            : coLevel >= _warnLevel
-                ? AppColors.warning
-                : AppColors.safe;
-
-    final disabledMsg = _buzzerDisabledMessage;
-    final canToggle = disabledMsg == null && !_buzzerBusy;
+        ? AppColors.danger
+        : coLevel >= _warnLevel
+        ? AppColors.warning
+        : AppColors.safe;
 
     final tiles = <Widget>[
       _DeviceTile(
@@ -1071,39 +1111,16 @@ class _DashboardPageState extends State<DashboardPage>
         valueColor: ledColor,
         onTap: _showLedSheet,
       ),
+      // Buzzer otomatis: ON saat Bahaya, OFF saat aman (hanya tampilan status).
       _DeviceTile(
         icon: Icons.volume_up_rounded,
         color: AppColors.danger,
         title: 'Buzzer',
-        value: buzzerEnabled ? 'ON' : 'OFF',
-        valueColor: buzzerEnabled ? AppColors.danger : AppColors.offline,
-        trailing: _buzzerBusy
-            ? const Padding(
-                padding: EdgeInsets.only(right: 8, top: 4),
-                child: SizedBox(
-                  width: 20,
-                  height: 20,
-                  child: CircularProgressIndicator(strokeWidth: 2.2),
-                ),
-              )
-            : GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                // Saat disabled, ketukan menampilkan alasannya.
-                onTap: canToggle
-                    ? null
-                    : () => _showToast(disabledMsg ?? '', error: true),
-                child: Transform.scale(
-                  scale: 0.8,
-                  child: Switch(
-                    value: buzzerEnabled,
-                    activeThumbColor: Colors.white,
-                    activeTrackColor: AppColors.primary,
-                    materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                    // Toggle hanya untuk MEMATIKAN buzzer.
-                    onChanged: canToggle ? (_) => _onBuzzerToggle() : null,
-                  ),
-                ),
-              ),
+        value: !hasData ? 'Tidak diketahui' : (buzzerActive ? 'ON' : 'OFF'),
+        valueColor: !hasData
+            ? _noData
+            : (buzzerActive ? AppColors.danger : AppColors.offline),
+        onTap: _showBuzzerSheet,
       ),
     ];
 
@@ -1143,9 +1160,13 @@ class _DashboardPageState extends State<DashboardPage>
             ),
           ),
           const SizedBox(height: 8),
-          Text('Kadar CO: ${coLevel.round()} ppm',
-              style: const TextStyle(
-                  color: AppColors.textSecondary, fontSize: 12)),
+          Text(
+            'Kadar CO: ${coLevel.round()} ppm',
+            style: const TextStyle(
+              color: AppColors.textSecondary,
+              fontSize: 12,
+            ),
+          ),
           Slider(
             value: coLevel,
             min: 0,
@@ -1156,9 +1177,13 @@ class _DashboardPageState extends State<DashboardPage>
               _evaluate();
             }),
           ),
-          Text('Baterai: ${batteryVolt.toStringAsFixed(1)} V',
-              style: const TextStyle(
-                  color: AppColors.textSecondary, fontSize: 12)),
+          Text(
+            'Baterai: ${batteryVolt.toStringAsFixed(1)} V',
+            style: const TextStyle(
+              color: AppColors.textSecondary,
+              fontSize: 12,
+            ),
+          ),
           Slider(
             value: batteryVolt,
             min: 10,
@@ -1279,7 +1304,6 @@ class _DeviceTile extends StatelessWidget {
     required this.title,
     required this.value,
     this.valueColor,
-    this.trailing,
     this.onTap,
   });
 
@@ -1288,7 +1312,6 @@ class _DeviceTile extends StatelessWidget {
   final String title;
   final String value;
   final Color? valueColor;
-  final Widget? trailing;
   final VoidCallback? onTap;
 
   @override
@@ -1326,11 +1349,12 @@ class _DeviceTile extends StatelessWidget {
                   child: Icon(icon, color: color, size: 19),
                 ),
                 const Spacer(),
-                if (trailing != null)
-                  trailing!
-                else if (onTap != null)
-                  const Icon(Icons.chevron_right_rounded,
-                      color: AppColors.textSecondary, size: 20),
+                if (onTap != null)
+                  const Icon(
+                    Icons.chevron_right_rounded,
+                    color: AppColors.textSecondary,
+                    size: 20,
+                  ),
               ],
             ),
             const Spacer(),
@@ -1531,7 +1555,10 @@ class _GaugePainter extends CustomPainter {
       final len = major ? 9.0 : 5.0;
       final active = i / ticks <= progress;
       canvas.drawLine(
-        Offset(center.dx + inner * math.cos(a), center.dy + inner * math.sin(a)),
+        Offset(
+          center.dx + inner * math.cos(a),
+          center.dy + inner * math.sin(a),
+        ),
         Offset(
           center.dx + (inner - len) * math.cos(a),
           center.dy + (inner - len) * math.sin(a),
